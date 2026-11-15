@@ -7159,6 +7159,7 @@ function abrirModalNovoCartao() {
     cartaoEmEdicaoId = null;
     cartaoEdicaoEmRevisao = false;
     document.getElementById('modal-cartao-titulo').textContent = 'Novo cartão';
+    document.getElementById('btn-excluir-cartao-modal').style.display = 'none';
     document.getElementById('cartao-frente-input').innerHTML = '';
     document.getElementById('cartao-verso-input').innerHTML = '';
     document.getElementById('cartao-cloze-input').innerHTML = '';
@@ -7178,6 +7179,7 @@ function preencherModalCartaoComDados(cartao) {
     const ehCloze = cartao.tipo === 'cloze';
     const ehVF = cartao.tipo === 'vf';
     document.getElementById('modal-cartao-titulo').textContent = 'Editar cartão';
+    document.getElementById('btn-excluir-cartao-modal').style.display = '';
     document.getElementById('cartao-frente-input').innerHTML = (!ehCloze && !ehVF) ? (cartao.frente || '') : '';
     document.getElementById('cartao-verso-input').innerHTML = (!ehCloze && !ehVF) ? (cartao.verso || '') : '';
     document.getElementById('cartao-cloze-input').innerHTML = ehCloze ? converterClozeTextoParaEditorHtml(cartao.clozeTexto) : '';
@@ -7306,6 +7308,37 @@ async function salvarCartao() {
         }
     } catch (err) {
         console.error('Erro ao salvar cartão:', err);
+    }
+}
+
+// Exclui o cartão que está aberto no modal de edição (da lista do baralho
+// ou da revisão). Na revisão, tira o cartão das filas e segue pro próximo.
+async function excluirCartaoDoModal() {
+    const id = cartaoEmEdicaoId;
+    if (!id) return;
+    if (!confirm('Excluir esse cartão? Isso não pode ser desfeito.')) return;
+    try {
+        const res = await fetch(`/api/flashcards/cards/${id}`, { method: 'DELETE' });
+        const dados = await res.json();
+        if (!dados.success) {
+            alert(dados.error || 'Não foi possível excluir esse cartão.');
+            return;
+        }
+        fecharModalCartao();
+        cartaoEmEdicaoId = null;
+        if (cartaoEdicaoEmRevisao) {
+            cartaoEdicaoEmRevisao = false;
+            cartaoRevisaoAtual = null;
+            filaRevisaoCache = filaRevisaoCache.filter(c => c._id !== id);
+            filaAprendizadoCache = filaAprendizadoCache.filter(c => c._id !== id);
+            historicoRevisao = historicoRevisao.filter(c => c._id !== id);
+            mostrarProximoCartaoRevisao();
+        } else {
+            await abrirBaralho(baralhoAtualId);
+        }
+    } catch (err) {
+        console.error('Erro ao excluir cartão:', err);
+        alert('Não foi possível excluir esse cartão.');
     }
 }
 
@@ -7532,6 +7565,10 @@ async function importarArquivoBaralho(event) {
 // partiu de "▶" numa pasta (revisando o tópico/subtópico inteiro).
 let revisaoIdsAtual = [];
 
+// Cartões já mostrados nesta sessão (o último é o que está na tela). Permite
+// o "◀ Voltar" a um cartão anterior, respondido ou pulado.
+let historicoRevisao = [];
+
 async function buscarFilaRevisaoParaIds(ids) {
     const listas = await Promise.all(ids.map(async id => {
         try {
@@ -7551,6 +7588,7 @@ async function iniciarRevisao(idOuIds) {
     const ids = Array.isArray(idOuIds) ? idOuIds : [idOuIds];
     filaRevisaoCache = await buscarFilaRevisaoParaIds(ids);
     filaAprendizadoCache = [];
+    historicoRevisao = [];
 
     revisaoIdsAtual = ids;
     baralhoAtualId = ids.length === 1 ? ids[0] : null;
@@ -7570,7 +7608,40 @@ async function iniciarRevisao(idOuIds) {
     mostrarProximoCartaoRevisao();
 }
 
-function mostrarProximoCartaoRevisao() {
+// Habilita/desabilita "Voltar" e "Avançar" conforme o que existe pra navegar.
+function atualizarNavRevisao() {
+    const btnV = document.getElementById('flashcards-btn-voltar');
+    const btnA = document.getElementById('flashcards-btn-avancar');
+    // Com um cartão na tela ele é o último do histórico, então só dá pra voltar se houver outro antes.
+    if (btnV) btnV.disabled = historicoRevisao.length < (cartaoRevisaoAtual ? 2 : 1);
+    if (btnA) btnA.disabled = !cartaoRevisaoAtual;
+}
+
+// Pula o cartão atual sem responder: ele não é reagendado, segue pendente
+// e volta na próxima sessão. Nesta sessão não reaparece sozinho.
+function avancarCartaoRevisao() {
+    if (!cartaoRevisaoAtual) return;
+    mostrarProximoCartaoRevisao();
+}
+
+// Volta ao cartão anterior. O atual (ainda sem resposta) volta ao início
+// da fila, pra não se perder. Se o anterior já tinha sido respondido, responder
+// de novo conta como uma nova revisão dele.
+function voltarCartaoRevisao() {
+    const minimo = cartaoRevisaoAtual ? 2 : 1;
+    if (historicoRevisao.length < minimo) return;
+    if (cartaoRevisaoAtual) {
+        historicoRevisao.pop();
+        filaRevisaoCache.unshift(cartaoRevisaoAtual);
+    }
+    const anterior = historicoRevisao.pop();
+    // Se o anterior estava na fila de aprendizado (foi respondido), tira de lá pra não duplicar.
+    filaRevisaoCache = filaRevisaoCache.filter(c => c._id !== anterior._id);
+    filaAprendizadoCache = filaAprendizadoCache.filter(c => c._id !== anterior._id);
+    mostrarProximoCartaoRevisao(anterior);
+}
+
+function mostrarProximoCartaoRevisao(cartaoForcado) {
     if (timeoutProximoCartaoRevisao) {
         clearTimeout(timeoutProximoCartaoRevisao);
         timeoutProximoCartaoRevisao = null;
@@ -7591,6 +7662,8 @@ function mostrarProximoCartaoRevisao() {
         if (aguardandoEl) aguardandoEl.style.display = 'none';
         document.getElementById('flashcards-revisao-concluida').style.display = 'flex';
         if (progresso) progresso.textContent = '';
+        cartaoRevisaoAtual = null;
+        atualizarNavRevisao();
         return;
     }
 
@@ -7606,7 +7679,9 @@ function mostrarProximoCartaoRevisao() {
     const aprendizadoPronto = proximoAprendizado && new Date(proximoAprendizado.dataProximaRevisao).getTime() <= Date.now();
 
     let proximo;
-    if (aprendizadoPronto) {
+    if (cartaoForcado && cartaoForcado._id) {
+        proximo = cartaoForcado;
+    } else if (aprendizadoPronto) {
         proximo = filaAprendizadoCache.shift();
     } else if (filaRevisaoCache.length > 0) {
         proximo = filaRevisaoCache.shift();
@@ -7628,7 +7703,8 @@ function mostrarProximoCartaoRevisao() {
         // Trava num teto alto só por segurança (setTimeout não aceita atraso
         // absurdamente grande) — na prática esses cartões são sempre de
         // minutos, nunca chega perto disso.
-        timeoutProximoCartaoRevisao = setTimeout(mostrarProximoCartaoRevisao, Math.min(esperaMs + 250, 2000000000));
+        timeoutProximoCartaoRevisao = setTimeout(() => mostrarProximoCartaoRevisao(), Math.min(esperaMs + 250, 2000000000));
+        atualizarNavRevisao();
         return;
     }
 
@@ -7637,6 +7713,10 @@ function mostrarProximoCartaoRevisao() {
     document.getElementById('flashcards-card-revisao').style.display = 'flex';
 
     cartaoRevisaoAtual = proximo;
+    // Sem repetir o mesmo cartão no histórico (ex.: depois de editar, ele reaparece).
+    historicoRevisao = historicoRevisao.filter(c => c._id !== proximo._id);
+    historicoRevisao.push(proximo);
+    atualizarNavRevisao();
     respostaRevisaoRevelada = false;
     const ehVF = cartaoRevisaoAtual.tipo === 'vf';
 
@@ -7786,6 +7866,7 @@ function sairRevisao() {
     cartaoRevisaoAtual = null;
     filaRevisaoCache = [];
     filaAprendizadoCache = [];
+    historicoRevisao = [];
     revisaoIdsAtual = [];
     carregarFlashcards();
 }

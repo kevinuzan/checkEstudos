@@ -3972,6 +3972,18 @@ input[type="checkbox"] {
     margin-bottom: 8px;
 }
 
+.flashcards-revisar-nav {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.flashcards-revisar-nav button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
 .flashcards-revisar-origem {
     text-align: center;
     font-size: 12px;

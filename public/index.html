@@ -435,6 +435,12 @@
                         <button type="button" class="flashcards-resposta-btn flashcards-resposta-bom" onclick="responderRevisao(2)">Bom<span class="flashcards-resposta-preview" id="flashcards-preview-2"></span></button>
                         <button type="button" class="flashcards-resposta-btn flashcards-resposta-facil" onclick="responderRevisao(3)">Fácil<span class="flashcards-resposta-preview" id="flashcards-preview-3"></span></button>
                     </div>
+                    <!-- Navegação livre pela fila: pula o cartão sem responder (ele continua pendente
+                         e volta na próxima sessão) ou volta ao cartão anterior. -->
+                    <div class="flashcards-revisar-nav" id="flashcards-revisar-nav">
+                        <button type="button" class="btn-secundario" id="flashcards-btn-voltar" onclick="voltarCartaoRevisao()" title="Voltar ao cartão anterior">◀ Voltar</button>
+                        <button type="button" class="btn-secundario" id="flashcards-btn-avancar" onclick="avancarCartaoRevisao()" title="Pular esse cartão sem responder">Avançar ▶</button>
+                    </div>
                     <div class="flashcards-revisao-concluida" id="flashcards-revisao-concluida" style="display:none;">
                         <span class="flashcards-revisao-concluida-emoji">🎉</span>
                         <p>Sessão concluída! Você revisou todos os cartões pendentes desse baralho.</p>
@@ -1493,6 +1499,7 @@
             </div>
 
             <div class="modal-actions">
+                <button type="button" class="btn-perigo-modal" id="btn-excluir-cartao-modal" style="display:none; margin-right:auto;" onclick="excluirCartaoDoModal()">🗑️ Excluir</button>
                 <button class="btn-cancelar" onclick="fecharModalCartao()">Cancelar</button>
                 <button onclick="salvarCartao()">Salvar</button>
             </div>
