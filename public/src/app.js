@@ -4645,25 +4645,129 @@ async function lembreteExcluir(id) {
 
 // ---- Lembrete de questões (botão no Resumo): cria um lembrete comum
 // "Fazer questões de <matéria>", então aparece igual aos da aba Lembretes.
+// Seleção igual à do modal de estudo: Edital → Matéria → Tópico → Subtópico.
+// Dá pra marcar a matéria inteira ("Toda a matéria") ou tópicos/subtópicos específicos.
+let lqItens = [];                 // itens do edital do plano escolhido
+let lqMaterias = new Set();       // matérias inteiras marcadas
+let lqTopicos = new Map();        // chave -> rótulo (tópicos/subtópicos marcados)
+let lqMateriasAbertas = new Set();
+let lqTopicosAbertos = new Set();
+
 async function abrirModalLembreteQuestoes() {
-    const sel = document.getElementById('lq-materia');
-    // Mesmas matérias da criação de estudo: as do edital (de todos os planos).
-    let itens = [];
-    try { itens = await (await fetch('/api/edital')).json(); } catch (err) { itens = []; }
-    const materias = [...new Set((Array.isArray(itens) ? itens : []).map(i => i.materia).filter(Boolean))]
-        .sort((a, b) => a.localeCompare(b, 'pt-BR'));
-    if (!materias.length) {
-        alert('Cadastre matérias na aba Edital primeiro para criar o lembrete.');
-        return;
-    }
-    sel.innerHTML = materias.map(m => `<option value="${escaparHtml(m)}">${escaparHtml(m)}</option>`).join('');
+    const sel = document.getElementById('lq-plano');
+    sel.innerHTML = `<option value="${SESSAO_PLANO_TODOS}">Todos os planos</option>` +
+        planosDisponiveis.map(p => `<option value="${escaparHtml(p.nome)}">${escaparHtml(p.nome)}</option>`).join('');
+    sel.value = SESSAO_PLANO_TODOS;
+    lqMaterias = new Set(); lqTopicos = new Map(); lqMateriasAbertas = new Set(); lqTopicosAbertos = new Set();
+    document.getElementById('lq-busca').value = '';
     document.getElementById('lq-quando').value = 'dias';
     document.getElementById('lq-dias').value = '1';
     document.getElementById('lq-data').value = hojeStr();
     geralMostrarErro('lq-erro', '');
     atualizarCamposLembreteQuestoes();
+    lqItens = [];
+    renderizarArvoreLembreteQuestoes();
     document.getElementById('modal-lembrete-questoes-overlay').style.display = 'flex';
+    const itens = await buscarTopicosDoPlanoSessao(SESSAO_PLANO_TODOS);
+    lqItens = Array.isArray(itens) ? itens : [];
+    renderizarArvoreLembreteQuestoes();
 }
+
+async function trocarPlanoLembreteQuestoes() {
+    const itens = await buscarTopicosDoPlanoSessao(document.getElementById('lq-plano').value);
+    lqItens = Array.isArray(itens) ? itens : [];
+    // A seleção é específica de cada plano: recomeça limpa (igual ao modal de estudo).
+    lqMaterias = new Set(); lqTopicos = new Map(); lqMateriasAbertas = new Set(); lqTopicosAbertos = new Set();
+    renderizarArvoreLembreteQuestoes();
+}
+
+function renderizarArvoreLembreteQuestoes() {
+    const el = document.getElementById('lq-arvore');
+    if (!el) return;
+    const termo = (document.getElementById('lq-busca').value || '').toLowerCase();
+    const grupos = {};
+    lqItens.forEach(item => {
+        const sub = Array.isArray(item.subtopicos) && item.subtopicos.some(s => s.texto.toLowerCase().includes(termo));
+        if (termo && !item.materia.toLowerCase().includes(termo) && !item.topico.toLowerCase().includes(termo) && !sub) return;
+        (grupos[item.materia] = grupos[item.materia] || []).push(item);
+    });
+    const materias = Object.keys(grupos).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    if (!materias.length) {
+        el.innerHTML = '<div class="sessao-topicos-vazio">Nenhuma matéria encontrada. Cadastre matérias na aba Edital.</div>';
+        return;
+    }
+    el.innerHTML = materias.map(materia => {
+        const aberta = !!termo || lqMateriasAbertas.has(materia);
+        const marcados = grupos[materia].reduce((n, it) => n + (lqTopicos.has(it._id) ? 1 : 0)
+            + (it.subtopicos || []).filter(s => lqTopicos.has(`${it._id}::${s.id}`)).length, 0);
+        return `
+            <div class="sessao-materia-grupo">
+                <div class="sessao-materia-titulo" data-m="${escaparHtml(materia)}" onclick="lqAlternarMateria(this.dataset.m)">
+                    <span class="seta-sessao">${aberta ? '▾' : '▸'}</span>
+                    <span>${escaparHtml(materia)}</span>
+                    ${marcados > 0 ? `<span class="sessao-selecionados-badge">${marcados}</span>` : ''}
+                </div>
+                ${aberta ? `
+                    <div class="sessao-materia-topicos">
+                        <label class="sessao-topico-item">
+                            <input type="checkbox" data-m="${escaparHtml(materia)}" ${lqMaterias.has(materia) ? 'checked' : ''} onchange="lqMarcarMateria(this.dataset.m)">
+                            <strong>Toda a matéria</strong>
+                        </label>
+                        ${grupos[materia].map(it => lqHtmlTopico(it, !!termo)).join('')}
+                    </div>` : ''}
+            </div>`;
+    }).join('');
+}
+
+function lqHtmlTopico(item, forcar) {
+    const tem = Array.isArray(item.subtopicos) && item.subtopicos.length > 0;
+    if (!tem) {
+        return `<label class="sessao-topico-item">
+            <input type="checkbox" data-k="${escaparHtml(item._id)}" ${lqTopicos.has(item._id) ? 'checked' : ''} onchange="lqMarcarTopico(this.dataset.k)">
+            ${escaparHtml(item.topico)}</label>`;
+    }
+    const aberto = forcar || lqTopicosAbertos.has(item._id);
+    const marcados = item.subtopicos.filter(s => lqTopicos.has(`${item._id}::${s.id}`)).length;
+    return `<div class="sessao-topico-com-subtopicos">
+        <div class="sessao-topico-titulo" data-k="${escaparHtml(item._id)}" onclick="lqAlternarTopico(this.dataset.k)">
+            <span class="seta-sessao">${aberto ? '▾' : '▸'}</span>
+            <span class="sessao-topico-titulo-texto">${escaparHtml(item.topico)}</span>
+            <span class="sessao-subtopicos-contador">${marcados}/${item.subtopicos.length}</span>
+        </div>
+        ${aberto ? `<div class="sessao-subtopicos-lista">${item.subtopicos.map(s => `
+            <label class="sessao-topico-item sessao-subtopico-item">
+                <input type="checkbox" data-k="${escaparHtml(item._id + '::' + s.id)}" ${lqTopicos.has(`${item._id}::${s.id}`) ? 'checked' : ''} onchange="lqMarcarTopico(this.dataset.k)">
+                ${escaparHtml(s.texto)}</label>`).join('')}</div>` : ''}
+    </div>`;
+}
+
+function lqAlternarMateria(m) {
+    if (lqMateriasAbertas.has(m)) lqMateriasAbertas.delete(m); else lqMateriasAbertas.add(m);
+    renderizarArvoreLembreteQuestoes();
+}
+function lqAlternarTopico(k) {
+    if (lqTopicosAbertos.has(k)) lqTopicosAbertos.delete(k); else lqTopicosAbertos.add(k);
+    renderizarArvoreLembreteQuestoes();
+}
+function lqMarcarMateria(m) {
+    if (lqMaterias.has(m)) lqMaterias.delete(m); else lqMaterias.add(m);
+    renderizarArvoreLembreteQuestoes();
+}
+// Rótulo legível do tópico/subtópico marcado, com a matéria na frente.
+function lqRotulo(chave) {
+    const [id, subId] = chave.split('::');
+    const it = lqItens.find(x => x._id === id);
+    if (!it) return null;
+    if (!subId) return `${it.materia} › ${it.topico}`;
+    const s = (it.subtopicos || []).find(x => x.id === subId);
+    return s ? `${it.materia} › ${it.topico} › ${s.texto}` : null;
+}
+function lqMarcarTopico(chave) {
+    if (lqTopicos.has(chave)) lqTopicos.delete(chave);
+    else { const r = lqRotulo(chave); if (r) lqTopicos.set(chave, r); }
+    renderizarArvoreLembreteQuestoes();
+}
+
 function fecharModalLembreteQuestoes() {
     document.getElementById('modal-lembrete-questoes-overlay').style.display = 'none';
 }
@@ -4674,8 +4778,11 @@ function atualizarCamposLembreteQuestoes() {
 }
 async function salvarLembreteQuestoes() {
     geralMostrarErro('lq-erro', '');
-    const materia = document.getElementById('lq-materia').value;
-    if (!materia) return geralMostrarErro('lq-erro', 'Escolha uma matéria.');
+    const partes = [...lqMaterias, ...lqTopicos.values()];
+    if (!partes.length) return geralMostrarErro('lq-erro', 'Marque ao menos uma matéria ou tópico.');
+    // O lembrete aceita até 140 caracteres: corta com reticências se a seleção for longa.
+    let texto = `Fazer questões de ${partes.join('; ')}`;
+    if (texto.length > 140) texto = texto.slice(0, 137) + '...';
     let data;
     if (document.getElementById('lq-quando').value === 'dias') {
         const n = parseInt(document.getElementById('lq-dias').value, 10);
@@ -4687,7 +4794,7 @@ async function salvarLembreteQuestoes() {
         if (!data) return geralMostrarErro('lq-erro', 'Informe a data.');
     }
     try {
-        await geralEnviar('/api/lembretes', 'POST', { texto: `Fazer questões de ${materia}`, data, hora: '', repete: 'nenhuma' });
+        await geralEnviar('/api/lembretes', 'POST', { texto, data, hora: '', repete: 'nenhuma' });
         fecharModalLembreteQuestoes();
         await carregarAgendaResumo();
         atualizarBadgeGeral();

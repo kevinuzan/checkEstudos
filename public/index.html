@@ -1519,8 +1519,11 @@
     <div id="modal-lembrete-questoes-overlay" class="modal-overlay" style="display:none;">
         <div class="modal">
             <h3>📝 Lembrete de questões</h3>
-            <label class="modal-label" for="lq-materia">Matéria</label>
-            <select id="lq-materia"></select>
+            <label class="modal-label">Edital (plano)</label>
+            <select id="lq-plano" onchange="trocarPlanoLembreteQuestoes()"></select>
+            <label class="modal-label">Matérias e tópicos para treinar</label>
+            <input type="text" id="lq-busca" class="busca-topicos" placeholder="Buscar matéria, tópico ou subtópico..." oninput="renderizarArvoreLembreteQuestoes()">
+            <div class="sessao-topicos-lista" id="lq-arvore"></div>
             <label class="modal-label" for="lq-quando">Quando lembrar?</label>
             <select id="lq-quando" onchange="atualizarCamposLembreteQuestoes()">
                 <option value="dias">Daqui a X dias</option>
