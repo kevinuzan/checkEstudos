@@ -4643,6 +4643,59 @@ async function lembreteExcluir(id) {
     catch (err) { alert(err.message); }
 }
 
+// ---- Lembrete de questões (botão no Resumo): cria um lembrete comum
+// "Fazer questões de <matéria>", então aparece igual aos da aba Lembretes.
+async function abrirModalLembreteQuestoes() {
+    const sel = document.getElementById('lq-materia');
+    // Mesmas matérias da criação de estudo: as do edital (de todos os planos).
+    let itens = [];
+    try { itens = await (await fetch('/api/edital')).json(); } catch (err) { itens = []; }
+    const materias = [...new Set((Array.isArray(itens) ? itens : []).map(i => i.materia).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    if (!materias.length) {
+        alert('Cadastre matérias na aba Edital primeiro para criar o lembrete.');
+        return;
+    }
+    sel.innerHTML = materias.map(m => `<option value="${escaparHtml(m)}">${escaparHtml(m)}</option>`).join('');
+    document.getElementById('lq-quando').value = 'dias';
+    document.getElementById('lq-dias').value = '1';
+    document.getElementById('lq-data').value = hojeStr();
+    geralMostrarErro('lq-erro', '');
+    atualizarCamposLembreteQuestoes();
+    document.getElementById('modal-lembrete-questoes-overlay').style.display = 'flex';
+}
+function fecharModalLembreteQuestoes() {
+    document.getElementById('modal-lembrete-questoes-overlay').style.display = 'none';
+}
+function atualizarCamposLembreteQuestoes() {
+    const porDias = document.getElementById('lq-quando').value === 'dias';
+    document.getElementById('lq-campo-dias').style.display = porDias ? '' : 'none';
+    document.getElementById('lq-campo-data').style.display = porDias ? 'none' : '';
+}
+async function salvarLembreteQuestoes() {
+    geralMostrarErro('lq-erro', '');
+    const materia = document.getElementById('lq-materia').value;
+    if (!materia) return geralMostrarErro('lq-erro', 'Escolha uma matéria.');
+    let data;
+    if (document.getElementById('lq-quando').value === 'dias') {
+        const n = parseInt(document.getElementById('lq-dias').value, 10);
+        if (!Number.isFinite(n) || n < 0 || n > 365) return geralMostrarErro('lq-erro', 'Informe de 0 a 365 dias.');
+        const d = new Date(); d.setDate(d.getDate() + n);
+        data = dataParaStr(d);
+    } else {
+        data = document.getElementById('lq-data').value;
+        if (!data) return geralMostrarErro('lq-erro', 'Informe a data.');
+    }
+    try {
+        await geralEnviar('/api/lembretes', 'POST', { texto: `Fazer questões de ${materia}`, data, hora: '', repete: 'nenhuma' });
+        fecharModalLembreteQuestoes();
+        await carregarAgendaResumo();
+        atualizarBadgeGeral();
+        if (document.getElementById('lb-pendentes')) renderizarLembretes();
+        alert(`Lembrete criado para ${dataCurtaBR(data)}.`);
+    } catch (err) { geralMostrarErro('lq-erro', err.message); }
+}
+
 // ---- Categorias personalizadas (despesas e eventos)
 function renderizarSelectsCategorias() {
     const selD = document.getElementById('dp-categoria');
@@ -7419,14 +7472,86 @@ function atualizarBarraSelecaoCartoes() {
 let cartaoParaMoverId = null;
 let moverEmMassaAtivo = false;
 
+// Navegação por pastas pra escolher o baralho de destino — mesmo jeito da
+// lista de baralhos (uma lista com todos os caminhos completos ficava
+// impossível de usar com muitos baralhos). "moverNavCaminho" é a pasta aberta.
+let moverNavCaminho = [];
+let moverNavItens = [];
+
+function moverNavMontarItens() {
+    // Cada baralho tem o caminho completo [...caminho, nome]; a lista da pasta aberta
+    // mostra só o PRÓXIMO nível. Um nome pode ser baralho E pasta ao mesmo tempo.
+    const mapa = new Map();
+    const P = moverNavCaminho;
+    baralhosCache.forEach(b => {
+        const cheio = [...(b.caminho || []), b.nome];
+        if (cheio.length <= P.length || !P.every((seg, i) => cheio[i] === seg)) return;
+        const nome = cheio[P.length];
+        const reg = mapa.get(nome) || { nome, baralhoId: null, temFilhos: false };
+        if (cheio.length === P.length + 1) reg.baralhoId = b._id;
+        else reg.temFilhos = true;
+        mapa.set(nome, reg);
+    });
+    return Array.from(mapa.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true }));
+}
+
 function preencherSelectDestinoCartao() {
-    const select = document.getElementById('mover-cartao-destino-select');
-    if (!select) return;
-    const opcoes = baralhosCache
-        .map(b => ({ id: b._id, rotulo: [...(b.caminho || []), b.nome].join(' › ') }))
-        .filter(o => o.id !== baralhoAtualId)
-        .sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR'));
-    select.innerHTML = opcoes.map(o => `<option value="${o.id}">${o.rotulo}</option>`).join('');
+    moverNavCaminho = [];
+    document.getElementById('mover-cartao-destino-select').value = '';
+    renderizarMoverNav();
+}
+
+function rotuloBaralhoPorId(id) {
+    const b = baralhosCache.find(x => x._id === id);
+    return b ? [...(b.caminho || []), b.nome].join(' › ') : '';
+}
+
+function renderizarMoverNav() {
+    const lista = document.getElementById('mover-nav-lista');
+    if (!lista) return;
+    moverNavItens = moverNavMontarItens();
+    const escolhido = document.getElementById('mover-cartao-destino-select').value;
+    document.getElementById('mover-nav-caminho').textContent = moverNavCaminho.length ? moverNavCaminho.join(' › ') : 'Todos os baralhos';
+    document.getElementById('mover-nav-voltar').style.visibility = moverNavCaminho.length ? 'visible' : 'hidden';
+    lista.innerHTML = moverNavItens.length ? moverNavItens.map((it, i) => {
+        // O baralho de onde os cartões saem não pode ser destino (mas dá pra entrar nele, se for pasta).
+        const podeEscolher = it.baralhoId && it.baralhoId !== baralhoAtualId;
+        const ehAtual = it.baralhoId && it.baralhoId === baralhoAtualId;
+        const icone = it.temFilhos ? '📁' : '📘';
+        const rotuloAcao = it.temFilhos && podeEscolher ? `<button type="button" class="btn-secundario" data-i="${i}" onclick="event.stopPropagation(); moverNavEscolher(this.dataset.i)">Escolher</button>` : '';
+        return `<div class="mover-nav-item${it.baralhoId && it.baralhoId === escolhido ? ' escolhido' : ''}" data-i="${i}" onclick="moverNavClicar(this.dataset.i)">
+            <span>${icone}</span>
+            <span class="mover-nav-item-nome">${escaparHtml(it.nome)}${ehAtual ? ' <em>(baralho atual)</em>' : ''}</span>
+            ${rotuloAcao}
+            ${it.temFilhos ? '<span class="mover-nav-item-seta">›</span>' : ''}
+        </div>`;
+    }).join('') : '<div class="mover-nav-vazio">Nenhum baralho aqui.</div>';
+    const destinoEl = document.getElementById('mover-nav-destino');
+    destinoEl.innerHTML = escolhido ? `Destino: <strong>${escaparHtml(rotuloBaralhoPorId(escolhido))}</strong>` : 'Toque num baralho para escolher o destino.';
+}
+
+// Toque numa linha: entra na pasta (se tiver sub-itens) ou escolhe o baralho.
+function moverNavClicar(i) {
+    const it = moverNavItens[Number(i)];
+    if (!it) return;
+    if (it.temFilhos) {
+        moverNavCaminho = [...moverNavCaminho, it.nome];
+        renderizarMoverNav();
+    } else {
+        moverNavEscolher(i);
+    }
+}
+
+function moverNavEscolher(i) {
+    const it = moverNavItens[Number(i)];
+    if (!it || !it.baralhoId || it.baralhoId === baralhoAtualId) return;
+    document.getElementById('mover-cartao-destino-select').value = it.baralhoId;
+    renderizarMoverNav();
+}
+
+function moverNavSubir() {
+    moverNavCaminho = moverNavCaminho.slice(0, -1);
+    renderizarMoverNav();
 }
 
 function abrirModalMoverCartao(id) {
@@ -7452,7 +7577,7 @@ function fecharModalMoverCartao() {
 
 async function confirmarMoverCopiarCartao(mover) {
     const destinoId = document.getElementById('mover-cartao-destino-select').value;
-    if (!destinoId) return;
+    if (!destinoId) return alert('Escolha o baralho de destino (toque num baralho da lista).');
 
     try {
         let res;

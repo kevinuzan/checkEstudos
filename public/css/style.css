@@ -3972,6 +3972,68 @@ input[type="checkbox"] {
     margin-bottom: 8px;
 }
 
+.resumo-acao-rapida {
+    display: flex;
+    justify-content: flex-end;
+    margin: 0 0 12px;
+}
+
+/* Mover/copiar cartão: navegação por pastas */
+.mover-nav-topo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+
+.mover-nav-caminho {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.mover-nav-lista {
+    max-height: 260px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+}
+
+.mover-nav-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    font-size: 13.5px;
+    color: var(--text);
+}
+
+.mover-nav-item:last-child { border-bottom: none; }
+.mover-nav-item:hover { background: var(--surface-muted); }
+.mover-nav-item.escolhido { background: var(--primary-light); font-weight: 700; }
+.mover-nav-item-nome { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mover-nav-item-seta { color: var(--text-faint); font-weight: 700; }
+
+.mover-nav-vazio {
+    padding: 14px 12px;
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+.mover-nav-destino {
+    margin-top: 8px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+
+.mover-nav-destino strong { color: var(--primary-dark); }
+
 .flashcards-revisar-nav {
     display: flex;
     justify-content: space-between;
