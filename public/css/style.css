@@ -2309,6 +2309,8 @@ input[type="checkbox"] {
 }
 
 .historico-item {
+    min-width: 0;
+    cursor: pointer;
     background: var(--card);
     border-radius: var(--radius);
     border: 1px solid var(--border);
@@ -2362,6 +2364,17 @@ input[type="checkbox"] {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* Clicando no cartão, mostra o texto inteiro dos tópicos (o resto fica com "...") */
+.historico-item.expandido .historico-topicos {
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+}
+
+.historico-obs {
+    overflow-wrap: anywhere;
 }
 
 .historico-badge {
@@ -2448,6 +2461,15 @@ input[type="checkbox"] {
     position: relative;
     height: 260px;
 }
+
+.estat-tempo-total {
+    margin-top: 10px;
+    text-align: center;
+    font-size: 14px;
+    color: var(--text-muted);
+}
+
+.estat-tempo-total strong { color: var(--text); }
 
 .estat-vazio {
     background: var(--card);
@@ -4443,9 +4465,11 @@ input[type="checkbox"] {
         gap: 12px;
     }
 
+    /* minmax(0, 1fr): sem isso, o texto sem quebra (nowrap) dos tópicos alarga a coluna
+       e empurra a tela pro lado — com várias matérias numa sessão. */
     .historico-data-linha {
         display: grid;
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
     }
 }

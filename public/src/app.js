@@ -853,6 +853,8 @@ async function excluirPlano(nome) {
         `Excluir o plano "${nome}"?\n\n` +
         `Tópicos que pertencem SOMENTE a esse plano serão apagados. Tópicos ` +
         `compartilhados com outros planos continuam existindo normalmente neles.\n\n` +
+        `ATENÇÃO: as sessões de estudo registradas nesses tópicos também serão apagadas ` +
+        `(Estudos, Resumo, Estatísticas, Análise e revisões).\n\n` +
         `Essa ação não pode ser desfeita.`
     );
     if (!confirmar) return;
@@ -864,6 +866,7 @@ async function excluirPlano(nome) {
         return;
     }
 
+    avisarSessoesRemovidasPorEdital(resultado);
     if (planoAtual === nome) {
         planoAtual = null;
         localStorage.removeItem('edital_plano_atual');
@@ -1156,9 +1159,22 @@ async function salvarEdicaoTopico() {
     carregarEdital();
 }
 
+// Depois de remover algo do edital o servidor apaga as sessões de estudo que ficaram sem
+// nenhum tópico. Avisa quantas saíram e recarrega o que estiver aberto, pra não sobrar dado velho.
+function avisarSessoesRemovidasPorEdital(resultado) {
+    const n = resultado && resultado.sessoesRemovidas;
+    if (n > 0) alert(`${n} sessão(ões) de estudo ligada(s) ao que você removeu também ${n === 1 ? 'foi apagada' : 'foram apagadas'}.`);
+    atualizarStreak();
+    if (viewAtual === 'estudos') carregarPainelEstudos();
+    if (viewAtual === 'resumo') carregarResumo();
+    if (viewAtual === 'estatisticas') carregarEstatisticas();
+}
+
 async function deletarTopico(id) {
-    if (confirm("Deseja excluir este tópico? (Ele será removido de todos os planos aos quais pertence)")) {
-        await fetch(`/api/edital/item/${id}`, { method: 'DELETE' });
+    if (confirm("Deseja excluir este tópico? (Ele será removido de todos os planos aos quais pertence)\n\nATENÇÃO: as sessões de estudo registradas apenas nele também serão apagadas (Estudos, Resumo, Estatísticas, Análise e revisões). Isso não pode ser desfeito.")) {
+        const res = await fetch(`/api/edital/item/${id}`, { method: 'DELETE' });
+        const resultado = await res.json().catch(() => ({}));
+        avisarSessoesRemovidasPorEdital(resultado);
         carregarEdital();
     }
 }
@@ -1198,8 +1214,9 @@ async function adicionarSubtopicos(topicoId) {
 }
 
 async function removerSubtopico(topicoId, subId) {
-    if (!confirm('Remover esse subtópico?')) return;
-    await fetch(`/api/edital/item/${topicoId}/subtopicos/${subId}`, { method: 'DELETE' });
+    if (!confirm('Remover esse subtópico?\n\nATENÇÃO: sessões de estudo registradas apenas nele também serão apagadas.')) return;
+    const res = await fetch(`/api/edital/item/${topicoId}/subtopicos/${subId}`, { method: 'DELETE' });
+    avisarSessoesRemovidasPorEdital(await res.json().catch(() => ({})));
     topicosExpandidosEdital.add(topicoId);
     carregarEdital();
 }
@@ -5742,8 +5759,8 @@ async function registrarSessaoDoJogo() {
 let graficosEstatisticas = {}; // id curto -> instância Chart.js ativa (destruída antes de redesenhar)
 let sessoesEstatisticasCache = []; // todas as sessões, de todos os planos
 
-// Filtro de data da aba Estatísticas: "dia" (hoje), "semana" (últimos 7
-// dias), "mes" (últimos 30 dias) ou "intervalo" (datas escolhidas pela
+// Filtro de data da aba Estatísticas: "dia" (hoje), "semana" (semana atual,
+// de segunda a domingo), "mes" (mês atual, do dia 1 ao último dia) ou "intervalo" (datas escolhidas pela
 // pessoa). Persistido, pra manter a escolha entre visitas à aba.
 let filtroEstatisticasAtivo = localStorage.getItem('estat_filtro') || 'mes';
 let filtroEstatisticasIntervalo = {
@@ -5766,8 +5783,8 @@ function destruirGraficoEstatistica(id) {
 }
 
 // Calcula o intervalo [inicio, fim] (objetos Date) de acordo com o filtro
-// ativo. "Semana" e "Mês" são janelas móveis (últimos 7/30 dias, incluindo
-// hoje), no mesmo espírito do gráfico "Últimos 30 dias" do Resumo.
+// ativo. "Semana" e "Mês" são períodos de CALENDÁRIO (semana e mês atuais) — as
+// janelas móveis de 7/30 dias ficam só no gráfico do Resumo.
 function obterIntervaloFiltroEstatisticas() {
     const agora = new Date();
     const fimPadrao = new Date(agora);
@@ -5779,10 +5796,14 @@ function obterIntervaloFiltroEstatisticas() {
         return { inicio, fim: fimPadrao };
     }
     if (filtroEstatisticasAtivo === 'semana') {
+        // Semana atual: segunda-feira (início) até domingo (fim).
         const inicio = new Date(agora);
-        inicio.setDate(inicio.getDate() - 6);
+        inicio.setDate(inicio.getDate() - ((inicio.getDay() + 6) % 7));
         inicio.setHours(0, 0, 0, 0);
-        return { inicio, fim: fimPadrao };
+        const fim = new Date(inicio);
+        fim.setDate(fim.getDate() + 6);
+        fim.setHours(23, 59, 59, 999);
+        return { inicio, fim };
     }
     if (filtroEstatisticasAtivo === 'intervalo') {
         const inicio = filtroEstatisticasIntervalo.inicio
@@ -5793,11 +5814,10 @@ function obterIntervaloFiltroEstatisticas() {
             : fimPadrao;
         return { inicio, fim };
     }
-    // 'mes' (padrão)
-    const inicio = new Date(agora);
-    inicio.setDate(inicio.getDate() - 29);
-    inicio.setHours(0, 0, 0, 0);
-    return { inicio, fim: fimPadrao };
+    // 'mes' (padrão): do dia 1 ao último dia do mês atual.
+    const inicio = new Date(agora.getFullYear(), agora.getMonth(), 1, 0, 0, 0, 0);
+    const fim = new Date(agora.getFullYear(), agora.getMonth() + 1, 0, 23, 59, 59, 999);
+    return { inicio, fim };
 }
 
 // Sessões (de todos os planos) que caem dentro do intervalo escolhido —
@@ -5814,8 +5834,8 @@ function textoPeriodoFiltroEstatisticas() {
     const { inicio, fim } = obterIntervaloFiltroEstatisticas();
     const fmt = (d) => d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
     if (filtroEstatisticasAtivo === 'dia') return 'Hoje';
-    if (filtroEstatisticasAtivo === 'semana') return 'Últimos 7 dias';
-    if (filtroEstatisticasAtivo === 'mes') return 'Últimos 30 dias';
+    if (filtroEstatisticasAtivo === 'semana') return `Semana atual (${fmt(inicio)} a ${fmt(fim)})`;
+    if (filtroEstatisticasAtivo === 'mes') return `Mês atual (${inicio.toLocaleDateString('pt-BR', { month: 'long' })})`;
     return `De ${fmt(inicio)} até ${fmt(fim)}`;
 }
 
@@ -5852,8 +5872,7 @@ function atualizarIntervaloEstatisticas() {
 }
 
 // Os gráficos afetados pelo filtro de data (matéria, plano de estudos e
-// evolução) — "Desempenho por jogo" fica de fora porque a pontuação dos
-// jogos é um total acumulado, sem data por partida.
+// evolução).
 function renderizarGraficosComFiltroEstatisticas() {
     renderizarGraficoEstatMaterias();
     renderizarGraficoEstatPlanos();
@@ -5882,10 +5901,7 @@ function renderizarRitmoLeituraEstatisticas() {
 
 async function carregarEstatisticas() {
     try {
-        const [resSessoes, dadosJogos] = await Promise.all([
-            fetch('/api/sessoes?limite=3000'),
-            obterPontuacaoJogoPorTipo()
-        ]);
+        const resSessoes = await fetch('/api/sessoes?limite=3000');
         sessoesEstatisticasCache = await resSessoes.json();
         if (Object.keys(materiasCores).length === 0) await carregarMateriasCores();
 
@@ -5894,7 +5910,6 @@ async function carregarEstatisticas() {
 
         inicializarFiltroEstatisticasUI();
         renderizarGraficoEstatMaterias();
-        renderizarGraficoEstatJogos(dadosJogos);
         renderizarGraficoEstatPlanos();
         renderizarGraficoEstatEvolucao();
 
@@ -6195,6 +6210,13 @@ function renderizarGraficoEstatMaterias() {
         }
     });
 
+    // Tempo total do período (adendo abaixo do gráfico, não faz parte dele).
+    const totalEl = document.getElementById('estat-materias-total');
+    if (totalEl) {
+        const totalSeg = sessoesEstatisticasFiltradas().reduce((soma, s) => soma + (s.duracaoSegundos || 0), 0);
+        totalEl.innerHTML = `⏱ Tempo total: <strong>${formatarDuracaoCurta(totalSeg)}</strong>`;
+    }
+
     const entradas = Object.entries(porMateria).sort((a, b) => b[1] - a[1]).slice(0, 8);
     if (semMateriaSegundos > 0) entradas.push(['Sem matéria vinculada', semMateriaSegundos]);
     const corTexto = corCssVar('--text-muted', '#64748b');
@@ -6216,47 +6238,6 @@ function renderizarGraficoEstatMaterias() {
             plugins: {
                 legend: { position: 'bottom', labels: { color: corTexto, boxWidth: 12, font: { size: 11 } } },
                 tooltip: { callbacks: { label: (ctx) => `${ctx.label}: ${ctx.parsed} min` } }
-            }
-        }
-    });
-}
-
-// Barras agrupadas: acertos x erros acumulados em cada um dos 3 jogos.
-function renderizarGraficoEstatJogos(dadosJogos) {
-    const canvas = document.getElementById('chart-estat-jogos');
-    if (!canvas || typeof Chart === 'undefined') return;
-    destruirGraficoEstatistica('jogos');
-
-    const tipos = Object.keys(NOMES_JOGO_CHECKESTUDOS);
-    const corTexto = corCssVar('--text-muted', '#64748b');
-    const corGrade = corCssVar('--border', '#e2e8f0');
-
-    graficosEstatisticas.jogos = new Chart(canvas, {
-        type: 'bar',
-        data: {
-            labels: tipos.map(t => NOMES_JOGO_CHECKESTUDOS[t]),
-            datasets: [
-                {
-                    label: 'Acertos',
-                    data: tipos.map(t => (dadosJogos[t] && dadosJogos[t].total.acertos) || 0),
-                    backgroundColor: '#16a34a',
-                    borderRadius: 4
-                },
-                {
-                    label: 'Erros',
-                    data: tipos.map(t => (dadosJogos[t] && dadosJogos[t].total.erros) || 0),
-                    backgroundColor: '#dc2626',
-                    borderRadius: 4
-                }
-            ]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: { legend: { position: 'bottom', labels: { color: corTexto, boxWidth: 12, font: { size: 11 } } } },
-            scales: {
-                x: { ticks: { color: corTexto, font: { size: 11 } }, grid: { display: false } },
-                y: { beginAtZero: true, ticks: { color: corTexto, precision: 0 }, grid: { color: corGrade } }
             }
         }
     });
@@ -8862,9 +8843,22 @@ async function abrirModalEdicaoSessao(id) {
     document.getElementById('sessao-duracao-minutos').value = m;
     document.getElementById('sessao-data').value = formatarDataISO(new Date(sessao.fim));
 
-    // Sugere o plano ao qual a sessão pertence (não necessariamente o que
-    // está aberto na tela agora) — se ele não existir mais, cai pro atual.
-    const planoDaSessao = planosDisponiveis.some(p => p.nome === sessao.plano) ? sessao.plano : planoAtual;
+    // O plano da sessão é descoberto pelos TÓPICOS dela (sessao.plano só guarda o plano que estava
+    // aberto na hora de salvar — por isso editar uma sessão do ENAM caía no TRT). Se os tópicos
+    // pertencem a vários planos, prefere o plano aberto na tela, depois o salvo na sessão.
+    let planoDaSessao = planosDisponiveis.some(p => p.nome === sessao.plano) ? sessao.plano : planoAtual;
+    try {
+        const todos = await (await fetch('/api/edital')).json();
+        const ids = new Set((sessao.topicos || []).map(t => t.topicoId));
+        const candidatos = [];
+        todos.filter(i => ids.has(i._id)).forEach(i => (i.planos || []).forEach(p => { if (!candidatos.includes(p)) candidatos.push(p); }));
+        const valido = candidatos.filter(p => planosDisponiveis.some(x => x.nome === p));
+        if (valido.length && !valido.includes(planoDaSessao)) {
+            planoDaSessao = valido.includes(planoAtual) ? planoAtual : valido[0];
+        } else if (valido.length > 1 && valido.includes(planoAtual)) {
+            planoDaSessao = planoAtual;
+        }
+    } catch (err) { console.error('Erro ao descobrir o plano da sessão:', err); }
     preencherSeletorPlanoSessao(planoDaSessao);
     sessaoPlanoCarregadoAtual = planoDaSessao;
     try {
@@ -9242,14 +9236,14 @@ function renderizarCardHistorico(s) {
     }
 
     return `
-        <div class="historico-item">
+        <div class="historico-item" onclick="this.classList.toggle('expandido')" title="Toque para ver os tópicos completos">
             <div class="historico-item-topo">
                 <span class="historico-tipo">${s.tipoEstudoNome || 'Outro'}</span>
                 <span class="historico-duracao">${formatarDuracaoCurta(s.duracaoSegundos)}</span>
                 <span class="historico-data" title="Horário">${horario}</span>
                 <div class="historico-item-acoes">
-                    <button class="btn-edit historico-editar" onclick="abrirModalEdicaoSessao('${s._id}')">✎</button>
-                    <button class="btn-delete historico-excluir" onclick="excluirSessao('${s._id}')">🗑️</button>
+                    <button class="btn-edit historico-editar" onclick="event.stopPropagation(); abrirModalEdicaoSessao('${s._id}')">✎</button>
+                    <button class="btn-delete historico-excluir" onclick="event.stopPropagation(); excluirSessao('${s._id}')">🗑️</button>
                 </div>
             </div>
             <div class="historico-topicos" title="${topicosTexto}">${topicosTexto}</div>

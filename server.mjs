@@ -1877,6 +1877,40 @@ async function startServer() {
             res.json({ success: true });
         });
 
+        // Limpeza em cascata: depois de remover tópico/subtópico/plano do edital, apaga as
+        // sessões de estudo que ficaram "órfãs" (todos os tópicos delas deixaram de existir),
+        // pra sumirem de Estudos, Resumo, Estatísticas, Análise etc. de uma vez só.
+        // Sessão que ainda tem algum tópico existente é mantida, só sem os tópicos removidos
+        // (não dá pra dividir as horas dela, então não apagamos o que ainda vale).
+        // "planoRemovido": sessões sem nenhum tópico vinculado cujo plano era o removido
+        // (é o fallback usado por filtroSessoesPorPlano) também saem.
+        async function limparSessoesOrfas(userId, planoRemovido) {
+            const itens = await editalColl.find({ userId }, { projection: { subtopicos: 1 } }).toArray();
+            const subsPorTopico = new Map(itens.map(i => [i._id.toString(), new Set((i.subtopicos || []).map(s => s.id))]));
+            const valido = t => {
+                // Entrada antiga sem id de tópico: não dá pra saber se existe, então nunca apaga por causa dela.
+                if (!t || !t.topicoId) return true;
+                const subs = subsPorTopico.get(String(t.topicoId));
+                return !!subs && (!t.subtopicoId || subs.has(t.subtopicoId));
+            };
+            const sessoes = await sessoesColl.find({ userId }, { projection: { topicos: 1, plano: 1 } }).toArray();
+            const apagar = [];
+            const ajustar = [];
+            sessoes.forEach(s => {
+                const topicos = Array.isArray(s.topicos) ? s.topicos : [];
+                if (topicos.length === 0) {
+                    if (planoRemovido && s.plano === planoRemovido) apagar.push(s._id);
+                    return;
+                }
+                const restantes = topicos.filter(valido);
+                if (restantes.length === 0) apagar.push(s._id);
+                else if (restantes.length < topicos.length) ajustar.push({ _id: s._id, topicos: restantes });
+            });
+            if (apagar.length) await sessoesColl.deleteMany({ _id: { $in: apagar }, userId });
+            for (const a of ajustar) await sessoesColl.updateOne({ _id: a._id, userId }, { $set: { topicos: a.topicos } });
+            return { sessoesRemovidas: apagar.length, sessoesAjustadas: ajustar.length };
+        }
+
         // Remover um plano. Os tópicos que pertenciam SOMENTE a esse plano
         // são apagados; tópicos compartilhados com outros planos continuam
         // existindo normalmente nos demais.
@@ -1888,7 +1922,8 @@ async function startServer() {
                 { $pull: { planos: nome } }
             );
             await planosColl.deleteOne({ nome, userId: req.userId });
-            res.json({ success: true });
+            const limpeza = await limparSessoesOrfas(req.userId, nome);
+            res.json({ success: true, ...limpeza });
         });
 
         // --- TÓPICOS DO EDITAL ---
@@ -2009,7 +2044,8 @@ async function startServer() {
         app.delete('/api/edital/item/:id', requireAuth, async (req, res) => {
             const { id } = req.params;
             await editalColl.deleteOne({ _id: new ObjectId(id), userId: req.userId });
-            res.json({ success: true });
+            const limpeza = await limparSessoesOrfas(req.userId);
+            res.json({ success: true, ...limpeza });
         });
 
         // --- SUBTÓPICOS ---
@@ -2070,7 +2106,8 @@ async function startServer() {
                 { _id: new ObjectId(id), userId: req.userId },
                 { $pull: { subtopicos: { id: subId } } }
             );
-            res.json({ success: true });
+            const limpeza = await limparSessoesOrfas(req.userId);
+            res.json({ success: true, ...limpeza });
         });
 
         // Alternar Checkbox — como o tópico é um único documento referenciado
@@ -2095,7 +2132,8 @@ async function startServer() {
             } else {
                 await editalColl.deleteMany({ userId: req.userId });
             }
-            res.json({ success: true });
+            const limpeza = await limparSessoesOrfas(req.userId, plano || null);
+            res.json({ success: true, ...limpeza });
         });
 
         // --- EXPORTAR / IMPORTAR EDITAL ---
