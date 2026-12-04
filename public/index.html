@@ -1562,6 +1562,23 @@
     <!-- Input de cor invisível, usado para trocar a cor de uma matéria -->
     <input type="color" id="color-picker-oculto" style="position:fixed; top:-100px; left:-100px; opacity:0;">
 
+    <!-- Assistente de IA: botão flutuante + chat. A IA só propõe; nada muda sem o aluno confirmar. -->
+    <button type="button" class="assistente-fab" id="assistente-fab" onclick="assistenteAlternar()" title="Assistente de IA" aria-label="Abrir o assistente de IA">🤖</button>
+    <section class="assistente-painel" id="assistente-painel" style="display:none;">
+        <div class="assistente-topo">
+            <strong>🤖 Assistente</strong>
+            <div class="assistente-topo-acoes">
+                <button type="button" class="btn-secundario" onclick="assistenteMostrarHistorico()" title="Ver e desfazer alterações feitas pelo assistente">↩️ Alterações</button>
+                <button type="button" class="btn-secundario" onclick="assistenteAlternar()" aria-label="Fechar">✕</button>
+            </div>
+        </div>
+        <div class="assistente-msgs" id="assistente-msgs"></div>
+        <div class="assistente-entrada">
+            <textarea id="assistente-texto" rows="2" maxlength="1200" placeholder="Pergunte ou peça algo... (Enter envia)"></textarea>
+            <button type="button" id="assistente-enviar" onclick="assistenteEnviar()">Enviar</button>
+        </div>
+    </section>
+
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
     <script src="/src/app.min.js"></script>
 </body>

@@ -65,6 +65,194 @@ let jogoFiltroPlano = localStorage.getItem('jogo_filtro_plano') || 'geral';
 // mostrado no cabeçalho da aba Flashcards. Persiste entre sessões.
 let flashcardsFiltroMateria = localStorage.getItem('flashcards_filtro_materia') || 'geral';
 
+// ==================================================================
+// ASSISTENTE DE IA (botão flutuante)
+// A IA só PROPÕE alterações. O app mostra a lista exata (montada pelo servidor) e só
+// executa depois do "Confirmar". Cada alteração aplicada tem um botão "Desfazer".
+// ==================================================================
+let assistenteHistorico = [];   // [{role, content}] só texto, reenviado a cada mensagem
+let assistenteOcupado = false;
+
+function assistenteAlternar() {
+    const painel = document.getElementById('assistente-painel');
+    const abrir = painel.style.display === 'none';
+    painel.style.display = abrir ? 'flex' : 'none';
+    if (abrir) {
+        const msgs = document.getElementById('assistente-msgs');
+        if (!msgs.children.length) {
+            assistenteAdicionar('ia', 'Oi! Posso responder sobre os seus editais, sessões e baralhos, e também propor alterações (sempre pedindo a sua confirmação antes de mudar qualquer coisa — e dá para desfazer).\n\nExemplos:\n• Quais matérias são comuns entre os meus editais?\n• Corrija a sessão de hoje: foram 20 questões, 2 acertos\n• Renomeie o baralho "X" para "Y"');
+        }
+        document.getElementById('assistente-texto').focus();
+    }
+}
+
+function assistenteAdicionar(papel, texto) {
+    const msgs = document.getElementById('assistente-msgs');
+    const div = document.createElement('div');
+    div.className = `assistente-msg assistente-msg-${papel === 'user' ? 'user' : 'ia'}`;
+    div.textContent = texto;    // textContent: nunca interpreta HTML do texto da IA
+    msgs.appendChild(div);
+    msgs.scrollTop = msgs.scrollHeight;
+    return div;
+}
+
+async function assistenteEnviar() {
+    if (assistenteOcupado) return;
+    const campo = document.getElementById('assistente-texto');
+    const texto = campo.value.trim();
+    if (!texto) return;
+    campo.value = '';
+    assistenteAdicionar('user', texto);
+    const aguarde = assistenteAdicionar('ia', 'Pensando...');
+    assistenteOcupado = true;
+    document.getElementById('assistente-enviar').disabled = true;
+    try {
+        const res = await fetch('/api/assistente/mensagem', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mensagem: texto, historico: assistenteHistorico })
+        });
+        const d = await res.json().catch(() => ({}));
+        aguarde.remove();
+        if (!res.ok || !d.success) {
+            assistenteAdicionar('ia', d.error || 'Não foi possível falar com o assistente agora.');
+        } else {
+            assistenteAdicionar('ia', d.texto);
+            assistenteHistorico.push({ role: 'user', content: texto }, { role: 'assistant', content: d.texto });
+            assistenteHistorico = assistenteHistorico.slice(-10);
+            if (d.proposta) assistenteMostrarProposta(d.proposta);
+        }
+    } catch (err) {
+        aguarde.remove();
+        assistenteAdicionar('ia', 'Sem conexão com o assistente. Tente de novo.');
+    } finally {
+        assistenteOcupado = false;
+        document.getElementById('assistente-enviar').disabled = false;
+    }
+}
+
+// Cartão de confirmação: lista TODAS as alterações (texto vindo do servidor, escapado aqui).
+function assistenteMostrarProposta(proposta) {
+    const msgs = document.getElementById('assistente-msgs');
+    const div = document.createElement('div');
+    div.className = 'assistente-proposta';
+    div.innerHTML = `
+        <strong>⚠️ Confirme as alterações:</strong>
+        <ul>${proposta.descricoes.map(d => `<li>${escaparHtml(d)}</li>`).join('')}</ul>
+        ${proposta.ignoradas && proposta.ignoradas.length ? `<p class="config-texto-ajuda">Não incluí: ${escaparHtml(proposta.ignoradas.join(' '))}</p>` : ''}
+        <div class="assistente-proposta-acoes">
+            <button type="button" data-id="${escaparHtml(proposta.id)}" onclick="assistenteConfirmar(this)">✅ Confirmar</button>
+            <button type="button" class="btn-secundario" data-id="${escaparHtml(proposta.id)}" onclick="assistenteCancelar(this)">Cancelar</button>
+        </div>`;
+    msgs.appendChild(div);
+    msgs.scrollTop = msgs.scrollHeight;
+}
+
+async function assistenteConfirmar(btn) {
+    const cartao = btn.closest('.assistente-proposta');
+    cartao.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    try {
+        const res = await fetch('/api/assistente/confirmar', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ propostaId: btn.dataset.id })
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || !d.success) {
+            cartao.querySelector('.assistente-proposta-acoes').innerHTML = `<span>${escaparHtml(d.error || 'Não foi possível aplicar.')}</span>`;
+            return;
+        }
+        const falhas = d.falhas && d.falhas.length ? `<p class="config-texto-ajuda">Não aplicado: ${escaparHtml(d.falhas.join(' '))}</p>` : '';
+        cartao.querySelector('.assistente-proposta-acoes').innerHTML = `
+            <span>✅ Feito (${d.aplicadas.length} alteração(ões)).</span>
+            ${d.historicoId ? `<button type="button" class="btn-secundario" data-id="${escaparHtml(d.historicoId)}" onclick="assistenteDesfazer(this)">↩️ Desfazer</button>` : ''}${falhas}`;
+        assistenteAtualizarTelas();
+    } catch (err) {
+        cartao.querySelector('.assistente-proposta-acoes').innerHTML = '<span>Sem conexão. Nada foi confirmado — tente de novo.</span>';
+    }
+}
+
+async function assistenteCancelar(btn) {
+    const cartao = btn.closest('.assistente-proposta');
+    cartao.querySelector('.assistente-proposta-acoes').innerHTML = '<span>Cancelado. Nada foi alterado.</span>';
+    try {
+        await fetch('/api/assistente/cancelar', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ propostaId: btn.dataset.id })
+        });
+    } catch (err) { /* a proposta expira sozinha em 30 min */ }
+}
+
+// Desfazer ("Ctrl+Z"): se algo mudou depois, pergunta antes de sobrescrever.
+async function assistenteDesfazer(btn, forcar) {
+    btn.disabled = true;
+    try {
+        const res = await fetch('/api/assistente/desfazer', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: btn.dataset.id, forcar: forcar === true })
+        });
+        const d = await res.json().catch(() => ({}));
+        if (res.status === 409 && d.conflito) {
+            if (confirm(`${d.error}\n\nDesfazer mesmo assim?`)) return assistenteDesfazer(btn, true);
+            btn.disabled = false;
+            return;
+        }
+        if (!res.ok || !d.success) { alert(d.error || 'Não foi possível desfazer.'); btn.disabled = false; return; }
+        btn.outerHTML = '<span>↩️ Desfeito.</span>';
+        assistenteAtualizarTelas();
+    } catch (err) {
+        alert('Sem conexão. Nada foi desfeito.');
+        btn.disabled = false;
+    }
+}
+
+async function assistenteMostrarHistorico() {
+    const msgs = document.getElementById('assistente-msgs');
+    try {
+        const res = await fetch('/api/assistente/historico');
+        const d = await res.json();
+        const div = document.createElement('div');
+        div.className = 'assistente-proposta';
+        const itens = (d.itens || []);
+        div.innerHTML = `<strong>↩️ Alterações recentes (30 dias)</strong>` + (itens.length ? `<ul>${itens.map(h => `
+            <li>${escaparHtml(new Date(h.em).toLocaleString('pt-BR'))}: ${escaparHtml(h.descricoes.slice(0, 3).join(' · '))}${h.descricoes.length > 3 ? ` (+${h.descricoes.length - 3})` : ''}
+            ${h.desfeito ? ' — <em>desfeito</em>' : ` <button type="button" class="btn-secundario" data-id="${escaparHtml(h.id)}" onclick="assistenteDesfazer(this)">↩️ Desfazer</button>`}</li>`).join('')}</ul>` : '<p class="config-texto-ajuda">Nenhuma alteração feita pelo assistente ainda.</p>');
+        msgs.appendChild(div);
+        msgs.scrollTop = msgs.scrollHeight;
+    } catch (err) { assistenteAdicionar('ia', 'Não consegui carregar o histórico agora.'); }
+}
+
+// Depois de aplicar/desfazer, recarrega a tela aberta para refletir os dados novos.
+async function assistenteAtualizarTelas() {
+    try {
+        await atualizarStreak();
+        await carregarBaralhosCacheSeExistir();
+        await trocarView(viewAtual);
+        if (typeof atualizarBadgeGeral === 'function') { await geralCarregarTudo(); atualizarBadgeGeral(); }
+    } catch (err) { console.error('Atualizar telas após o assistente:', err); }
+}
+async function carregarBaralhosCacheSeExistir() {
+    try { if (typeof carregarFlashcards === 'function' && viewAtual === 'flashcards') await carregarFlashcards(); } catch (err) { /* ok */ }
+}
+
+// Enter envia (Shift+Enter quebra linha) no campo do assistente.
+document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && e.target && e.target.id === 'assistente-texto') {
+        e.preventDefault();
+        assistenteEnviar();
+    }
+});
+
+// Tópicos removidos do edital não podem continuar nas sessões (aparecem como "removido do edital"
+// no Tempo por matéria). O servidor limpa; aqui só pedimos 1x por dia, com falha silenciosa.
+async function limparRemovidosDoEditalSeNecessario() {
+    try {
+        const hoje = new Date().toISOString().slice(0, 10);
+        if (localStorage.getItem('limpeza_removidos_dia') === hoje) return;
+        const res = await fetch('/api/edital/limpar-removidos', { method: 'POST' });
+        const d = await res.json();
+        if (d && d.success) localStorage.setItem('limpeza_removidos_dia', hoje);
+    } catch (err) { console.error('Limpeza de removidos do edital:', err); }
+}
+
 async function iniciar() {
     renderizarSeletorTema();
     renderizarSeletorFundo();
@@ -75,6 +263,7 @@ async function iniciar() {
     await carregarEdital();
     await carregarTiposEstudo();
     restaurarCronometro();
+    await limparRemovidosDoEditalSeNecessario();
     await carregarResumo(); // a view inicial é o Resumo
 }
 
@@ -4587,10 +4776,12 @@ function htmlLinhaLembrete(l, concluido) {
             <div class="admin-acesso-info">
                 <span class="admin-acesso-email">${escaparHtml(l.texto)}</span>
                 <span class="admin-acesso-meta">${dataCurtaBR(l.data)}${l.hora ? ' às ' + escaparHtml(l.hora) : ''}${rep}${concluido ? '' : ' · ' + (atrasado ? 'Atrasado' : textoFaltam(dias))}</span>
+                ${Array.isArray(l.itens) && l.itens.length ? `<ul class="lembrete-itens">${l.itens.map(i => `<li>${escaparHtml(i.rotulo)}</li>`).join('')}</ul>` : ''}
             </div>
             ${concluido
                 ? `<button type="button" class="btn-secundario" data-id="${escaparHtml(l.id)}" onclick="lembreteReabrir(this.dataset.id)">Reabrir</button>`
-                : `<button type="button" data-id="${escaparHtml(l.id)}" onclick="lembreteConcluir(this.dataset.id)">✓ Feito</button>
+                : `${l.tipo === 'questoes' ? '<button type="button" class="btn-secundario" onclick="trocarView(\'questoes\')">📝 Questões</button>' : ''}
+                   <button type="button" data-id="${escaparHtml(l.id)}" onclick="lembreteConcluir(this.dataset.id)">✓ Feito</button>
                    <button type="button" class="btn-secundario" data-id="${escaparHtml(l.id)}" onclick="lembreteEditar(this.dataset.id)">Editar</button>`}
             <button type="button" class="btn-perigo" data-id="${escaparHtml(l.id)}" onclick="lembreteExcluir(this.dataset.id)">✕</button>
         </div>`;
@@ -4795,10 +4986,15 @@ function atualizarCamposLembreteQuestoes() {
 }
 async function salvarLembreteQuestoes() {
     geralMostrarErro('lq-erro', '');
-    const partes = [...lqMaterias, ...lqTopicos.values()];
-    if (!partes.length) return geralMostrarErro('lq-erro', 'Marque ao menos uma matéria ou tópico.');
-    // O lembrete aceita até 140 caracteres: corta com reticências se a seleção for longa.
-    let texto = `Fazer questões de ${partes.join('; ')}`;
+    const itens = [
+        ...[...lqMaterias].map(m => ({ materia: m, rotulo: `${m} (toda a matéria)` })),
+        ...[...lqTopicos.values()].map(r => ({ materia: r.split(' › ')[0], rotulo: r }))
+    ];
+    if (!itens.length) return geralMostrarErro('lq-erro', 'Marque ao menos uma matéria ou tópico.');
+    // O título do lembrete é curto (só as matérias); a lista completa de tópicos vai em "itens"
+    // e aparece inteira na aba Lembretes, sem corte.
+    const materiasUnicas = [...new Set(itens.map(i => i.materia))];
+    let texto = `Fazer questões de ${materiasUnicas.join('; ')}`;
     if (texto.length > 140) texto = texto.slice(0, 137) + '...';
     let data;
     if (document.getElementById('lq-quando').value === 'dias') {
@@ -4811,7 +5007,7 @@ async function salvarLembreteQuestoes() {
         if (!data) return geralMostrarErro('lq-erro', 'Informe a data.');
     }
     try {
-        await geralEnviar('/api/lembretes', 'POST', { texto, data, hora: '', repete: 'nenhuma' });
+        await geralEnviar('/api/lembretes', 'POST', { texto, data, hora: '', repete: 'nenhuma', itens });
         fecharModalLembreteQuestoes();
         await carregarAgendaResumo();
         atualizarBadgeGeral();

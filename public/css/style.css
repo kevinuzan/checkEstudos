@@ -2462,6 +2462,116 @@ input[type="checkbox"] {
     height: 260px;
 }
 
+/* ---------- Assistente de IA (botão flutuante + chat) ---------- */
+.assistente-fab {
+    position: fixed;
+    right: 18px;
+    bottom: 132px;
+    z-index: 1040;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    border: none;
+    background: var(--primary);
+    color: #fff;
+    font-size: 24px;
+    cursor: pointer;
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+body.sem-sessao .assistente-fab,
+body.sem-sessao .assistente-painel { display: none !important; }
+
+.assistente-painel {
+    position: fixed;
+    right: 18px;
+    bottom: 76px;
+    z-index: 1050;
+    width: min(400px, calc(100vw - 32px));
+    height: min(620px, calc(100vh - 100px));
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.assistente-topo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text);
+}
+
+.assistente-topo-acoes { display: flex; gap: 6px; }
+.assistente-topo-acoes button { padding: 5px 9px; font-size: 12px; }
+
+.assistente-msgs {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.assistente-msg {
+    max-width: 92%;
+    padding: 9px 12px;
+    border-radius: var(--radius);
+    font-size: 13.5px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.assistente-msg-user { align-self: flex-end; background: var(--primary); color: #fff; }
+.assistente-msg-ia { align-self: flex-start; background: var(--surface-muted); color: var(--text); }
+
+.assistente-proposta {
+    align-self: stretch;
+    border: 2px solid var(--warning);
+    background: var(--warning-light);
+    color: var(--text);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    font-size: 13px;
+}
+
+.assistente-proposta ul { margin: 6px 0 10px; padding-left: 18px; }
+.assistente-proposta li { margin-bottom: 4px; overflow-wrap: anywhere; }
+.assistente-proposta-acoes { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.assistente-entrada {
+    display: flex;
+    gap: 8px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--border);
+    align-items: flex-end;
+}
+
+.assistente-entrada textarea { flex: 1; resize: none; min-width: 0; }
+
+@media (max-width: 600px) {
+    .assistente-painel { right: 8px; left: 8px; width: auto; bottom: 72px; }
+}
+
+.lembrete-itens {
+    margin: 6px 0 0;
+    padding-left: 18px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+
 .estat-tempo-total {
     margin-top: 10px;
     text-align: center;

@@ -24,6 +24,7 @@ import Stripe from 'stripe';
 import { createHash, timingSafeEqual } from 'crypto';
 import zlib from 'zlib';
 import { LEIS, parseLeiHtml, validarLei, compararLeis } from './leisParser.mjs';
+import { registrarAssistente } from './assistenteIa.mjs';
 
 // --- CONFIGURAÇÕES BÁSICAS ---
 const app = express();
@@ -1257,7 +1258,9 @@ async function startServer() {
                 jogoPontuacoesColl, jogoRodadasColl, flashcardsBaralhosColl, flashcardsCartoesColl,
                 analiseDesempenhoColl, questoesRespostasColl,
                 leisGrifosColl, leisNotasColl, leisLeiturasColl,
-                despesasColl, eventosColl, lembretesColl, leisTemposColl, geralConfigColl];
+                despesasColl, eventosColl, lembretesColl, leisTemposColl, geralConfigColl,
+                // Assistente de IA: propostas e histórico de alterações (guarda cópias dos dados do aluno)
+                db.collection('ia_propostas'), db.collection('ia_historico')];
         }
 
         // Apaga todos os dados de estudo mas MANTÉM a conta, o login e a
@@ -1789,9 +1792,18 @@ async function startServer() {
             if (!dataValida(body?.data)) return { erro: 'Informe a data.' };
             const hora = body?.hora && RE_HORA.test(body.hora) ? body.hora : null;
             const repete = REPETICOES_LEMBRETE.includes(body?.repete) ? body.repete : 'nenhuma';
-            return { doc: { texto, data: body.data, hora, repete } };
+            const doc = { texto, data: body.data, hora, repete };
+            // Lembrete de questões: guarda a lista completa de matérias/tópicos escolhidos (o texto
+            // do lembrete é curto, limitado a 140 caracteres, então os detalhes ficam aqui).
+            if (Array.isArray(body?.itens)) {
+                const itens = body.itens.slice(0, 80).map(i => ({
+                    materia: textoLimpo(i?.materia, 120), rotulo: textoLimpo(i?.rotulo, 300)
+                })).filter(i => i.rotulo);
+                if (itens.length) { doc.itens = itens; doc.tipo = 'questoes'; }
+            }
+            return { doc };
         }
-        const paraLembrete = l => ({ id: String(l._id), texto: l.texto, data: l.data, hora: l.hora || null, repete: l.repete || 'nenhuma', feito: !!l.feito });
+        const paraLembrete = l => ({ id: String(l._id), texto: l.texto, data: l.data, hora: l.hora || null, repete: l.repete || 'nenhuma', feito: !!l.feito, tipo: l.tipo || null, itens: l.itens || [] });
         function somarDiasData(dataStr, dias) {
             const d = new Date(dataStr + 'T12:00:00Z');
             d.setUTCDate(d.getUTCDate() + dias);
@@ -1910,6 +1922,13 @@ async function startServer() {
             for (const a of ajustar) await sessoesColl.updateOne({ _id: a._id, userId }, { $set: { topicos: a.topicos } });
             return { sessoesRemovidas: apagar.length, sessoesAjustadas: ajustar.length };
         }
+
+        // Varredura sob demanda: tira das sessões tudo que já foi removido do edital (o app chama
+        // 1x por dia ao abrir) — cobre remoções antigas, de antes da limpeza em cascata existir.
+        app.post('/api/edital/limpar-removidos', requireAuth, async (req, res) => {
+            const limpeza = await limparSessoesOrfas(req.userId);
+            res.json({ success: true, ...limpeza });
+        });
 
         // Remover um plano. Os tópicos que pertenciam SOMENTE a esse plano
         // são apagados; tópicos compartilhados com outros planos continuam
@@ -4055,6 +4074,14 @@ async function startServer() {
 
         // Tempo mínimo entre duas gerações — protege contra clique
         // repetido/acidental no botão "Atualizar análise" gastando cota à toa.
+        // Assistente de IA (chat flutuante): responde e PROPÕE alterações; só executa depois que
+        // o aluno confirma. Lógica e travas de segurança em assistenteIa.mjs.
+        registrarAssistente({
+            app, db, requireAuth, usuarioTemAcessoIa, tokensIaUsadosNoMes, registrarUsoIa,
+            LIMITE_TOKENS_IA_MENSAL, editalColl, planosColl, sessoesColl,
+            flashcardsBaralhosColl, flashcardsCartoesColl, lembretesColl
+        });
+
         const COOLDOWN_ANALISE_MS = 5 * 60 * 1000;
 
         app.post('/api/analise-desempenho/gerar', requireAuth, async (req, res) => {
